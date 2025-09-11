@@ -56,6 +56,7 @@ class DemoTranslation:
     research_implementation: Optional[str]
     demonstrator: Optional[str]
     research: Optional[str]
+    troubleshooting: Optional[str]
 
 
 @dataclass
@@ -66,11 +67,13 @@ class Demo:
     research_head: Optional[str]
     research_lead: Optional[str]
     additional_resources: List[str] = field(default_factory=list)
+    repositories: List[str] = field(default_factory=list)
     image: Optional[FileAsset] = None
+    banner: Optional[FileAsset] = None
     logos: List[FileAsset] = field(default_factory=list)
     sdg_images: List[FileAsset] = field(default_factory=list)
     translation_en: Optional[DemoTranslation] = None
-
+    
 
 class CMSClient:
     def __init__(self, base_url: str, verbose: bool = False):
@@ -102,10 +105,15 @@ class CMSClient:
             "research_head",
             "research_lead",
             "additional_ressources",
+            "repositories",
             "image.id",
             "image.title",
             "image.filename_download",
             "image.type",
+            "banner.id",
+            "banner.title",
+            "banner.filename_download",
+            "banner.type",
             "video.id",
             "logos.directus_files_id",
             "sdg_images.directus_files_id",
@@ -119,6 +127,7 @@ class CMSClient:
             "translations.research_implementation",
             "translations.demonstrator",
             "translations.research",
+            "translations.troubleshooting",
         ]
 
         demos: List[Dict[str, Any]] = []
@@ -195,6 +204,9 @@ def parse_demo(raw: Dict[str, Any], client: CMSClient, file_cache: Dict[str, Fil
     image_id = (((raw or {}).get("image") or {}).get("id"))
     image_asset = get_or_cache_file(image_id)
 
+    banner_id = (((raw or {}).get("banner") or {}).get("id"))
+    banner_asset = get_or_cache_file(banner_id)
+
     logos_list = []
     for item in (raw.get("logos") or []):
         fid = (item or {}).get("directus_files_id")
@@ -222,6 +234,7 @@ def parse_demo(raw: Dict[str, Any], client: CMSClient, file_cache: Dict[str, Fil
                 research_implementation=coalesce_str(t.get("research_implementation")),
                 demonstrator=coalesce_str(t.get("demonstrator")),
                 research=coalesce_str(t.get("research")),
+                troubleshooting=coalesce_str(t.get("troubleshooting")),
             )
             break
 
@@ -233,6 +246,14 @@ def parse_demo(raw: Dict[str, Any], client: CMSClient, file_cache: Dict[str, Fil
         if s:
             add_res.append(s)
 
+    # Repositories (list of URLs/strings)
+    repositories = raw.get("repositories") or []
+    repos: List[str] = []
+    for url in repositories:
+        s = coalesce_str(url)
+        if s:
+            repos.append(s)
+
     return Demo(
         id=int(raw.get("id")),
         name=coalesce_str(raw.get("name")),
@@ -240,7 +261,9 @@ def parse_demo(raw: Dict[str, Any], client: CMSClient, file_cache: Dict[str, Fil
         research_head=coalesce_str(raw.get("research_head")),
         research_lead=coalesce_str(raw.get("research_lead")),
         additional_resources=add_res,
+        repositories=repos,
         image=image_asset,
+        banner=banner_asset,
         logos=logos_list,
         sdg_images=sdg_list,
         translation_en=translation_en,
@@ -370,7 +393,7 @@ def _convert_webp_to_png(webp_path: Path, png_path: Path, verbose: bool = False)
 def maybe_convert_assets(out_dir: Path, demos: List[Demo], verbose: bool = False) -> None:
     assets_dir = out_dir / "assets"
     for d in demos:
-        assets_to_check: List[Optional[FileAsset]] = [d.image] + d.logos + d.sdg_images
+        assets_to_check: List[Optional[FileAsset]] = [d.image, d.banner] + d.logos + d.sdg_images
         for asset in assets_to_check:
             if not asset:
                 continue
@@ -401,6 +424,9 @@ def build_markdown(
     title: str,
     introduction_md: Optional[str],
     demo_tours_md: Optional[str],
+    infrastructure_md: Optional[str],
+    demo_tour_program_md: Optional[str],   
+    troubleshooting_md: Optional[str],
     demos: List[Demo],
     assets_dir_rel: str,
     out_dir: Path,
@@ -411,6 +437,9 @@ def build_markdown(
     if title:
         lines.append(f"# {title}")
         lines.append("")
+    lines.append("")
+    lines.append("\\tableofcontents")
+    lines.append("")
 
     # Intro
     if introduction_md:
@@ -422,11 +451,25 @@ def build_markdown(
         lines.append(demo_tours_md.strip())
         lines.append("")
 
+    # Infrastructure
+    if infrastructure_md:
+        lines.append(infrastructure_md.strip())
+        lines.append("")
+
+    # Demo tour program
+
+    if demo_tour_program_md:
+        lines.append(demo_tour_program_md.strip())
+        lines.append("")
+
+    if troubleshooting_md:
+        lines.append(troubleshooting_md.strip())
+        lines.append("")
+
     # Summary (clickable TOC with page numbers via LaTeX)
     lines.append("\\newpage")
-    lines.append("")
-    lines.append("\\tableofcontents")
-    lines.append("")
+
+    
 
     for d in demos:
 
@@ -435,6 +478,11 @@ def build_markdown(
         lines.append('<div style="page-break-before: always;"></div>')
         lines.append("")
 
+        # Banner at top of demo if present (full width)
+        if d.banner:
+            banner_filename = resolve_asset_rel_path(d.banner, out_dir, assets_dir_rel)
+            lines.append(f"![]({banner_filename}){{width=100%}}")
+            lines.append("")
 
         section_name = d.name or (d.translation_en.title if d.translation_en and d.translation_en.title else f"Demo {d.id}")
         lines.append(f"## {section_name}")
@@ -445,6 +493,14 @@ def build_markdown(
             lines.append(f"- **Research head**: {d.research_head}")
         if d.research_lead:
             lines.append(f"- **Research lead**: {d.research_lead}")
+        # App URL from English translation
+        t = d.translation_en
+        if t and t.app_url:
+            lines.append(f"- **App URL**: [{t.app_url}]({t.app_url})")
+        if d.repositories:
+            lines.append("- **Repositories**:")
+            for r in d.repositories:
+                lines.append(f"  - [{r}]({r})")
         if d.additional_resources:
             lines.append("- **Additional resources**:")
             for u in d.additional_resources:
@@ -498,6 +554,11 @@ def build_markdown(
                 lines.append("")
                 lines.append(t.demonstrator)
                 lines.append("")
+            if t.troubleshooting:
+                lines.append("#### Troubleshooting")
+                lines.append("")
+                lines.append(t.troubleshooting)
+                lines.append("")
 
         lines.append("")
 
@@ -523,6 +584,7 @@ def build_assets(client: CMSClient, demos: List[Demo], out_dir: Path, verbose: b
 
     for d in demos:
         download(d.image)
+        download(d.banner)
         for lg in d.logos:
             download(lg)
         for sdg in d.sdg_images:
@@ -570,6 +632,7 @@ def write_header_tex(out_dir: Path, footer_images: List[Path]) -> Optional[Path]
         f"\\graphicspath{{{{{str(assets_abs)}/}}}}",
         "\\pagestyle{fancy}",
         "\\fancyhf{}",
+        "\\renewcommand{\\headrulewidth}{0pt}",
     ]
     if left:
         header_lines.append(f"\\lfoot{{\\includegraphics[height=10mm]{{{left.name}}}}}")
@@ -601,7 +664,9 @@ def generate_guide(
     title = coalesce_str(guide.get("Title")) or "Demo tour - Train the trainer"
     intro = coalesce_str(guide.get("Introduction"))
     demo_tours_md = coalesce_str(guide.get("demo_tours"))
-
+    infrastructure_md = coalesce_str(guide.get("infrastructure"))
+    demo_tour_program_md = coalesce_str(guide.get("demo_tour_program"))
+    troubleshooting_md = coalesce_str(guide.get("troubleshooting"))
     # 2) Fetch demos
     raw_demos = client.list_demos()
     file_cache: Dict[str, FileAsset] = {}
@@ -625,7 +690,7 @@ def generate_guide(
 
     # 4) Build markdown
     assets_rel = "assets"
-    md_content = build_markdown(title, intro, demo_tours_md, demos, assets_rel, output_dir)
+    md_content = build_markdown(title, intro, demo_tours_md, infrastructure_md, demo_tour_program_md, troubleshooting_md, demos, assets_rel, output_dir)
 
     md_path = output_dir / "demo_guide.md"
     pdf_path = "demo_guide.pdf"
